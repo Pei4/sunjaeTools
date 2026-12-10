@@ -14,7 +14,7 @@
 @media(max-width:767px){.controls .auto-label{grid-column:1/-1;min-width:0;white-space:normal}.dialogfooter #continue{white-space:normal;overflow-wrap:anywhere}.controls .auto-label input{flex:none}}
 
 .id-suggestions{position:fixed;z-index:1000;background:white;border:1px solid #b8c8cf;border-radius:7px;box-shadow:0 4px 14px #26374726;max-height:220px;overflow:auto;padding:4px;text-align:left}.id-suggestions button{display:block;width:100%;text-align:left;white-space:normal;overflow-wrap:anywhere;background:white;border:0;padding:10px;color:#263747;font:inherit}.id-suggestions button:hover,.id-suggestions button[aria-selected="true"]{background:#e6f2f3}.id-suggestions[hidden]{display:none}
-[hidden]{display:none!important}</style></head><body><main id="loading"><h1>各類所得調查</h1><p id="load-message" role="status">正在確認專屬連結…</p><button id="retry" hidden>重試</button></main><main id="formpage" hidden><div class="muted">年度所得資料調查 · 測試版</div><h1 id="survey-title"></h1><div class="panel"><label class="switch"><input type="checkbox" id="year">年底所得隔年申報</label><div class="hint">原則上不勾，查帳、有特定需求者才勾選此項。</div></div><div id="sections"></div><div class="actions"><button class="primary" type="button" disabled>確認送出</button></div><p class="hint">本測試版可試填。重新整理或關閉頁面後，未送出的內容將遺失。</p></main><dialog id="modal"><div class="dialogbody" id="modalbody"></div></dialog><script>
+[hidden]{display:none!important}</style></head><body><main id="loading"><h1>各類所得調查</h1><p id="load-message" role="status">正在確認專屬連結…</p><button id="retry" hidden>重試</button></main><main id="formpage" hidden><div class="muted">年度所得資料調查 · 測試版</div><h1 id="survey-title"></h1><div class="panel"><label class="switch"><input type="checkbox" id="year">年底所得隔年申報</label><div class="hint">原則上不勾，查帳、有特定需求者才勾選此項。</div></div><div id="sections"></div><div class="actions"><button class="primary" id="submit" type="button">確認送出</button></div><p class="hint">重新整理或關閉頁面後，未送出的內容將遺失。</p></main><main id="receipt-page" hidden><h1>填答已收件</h1><p>收件編號 <strong id="receipt-number"></strong></p></main><dialog id="modal"><div class="dialogbody" id="modalbody"></div></dialog><script>
 'use strict';const $=s=>document.querySelector(s),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const types={salary:{'1. 一般薪資':'1. 一般薪資','2. 直接人工（特定需求者才選）':'2. 直接人工（特定需求者才選）'},rent:{'51. 房屋租賃':'51. 房屋租賃'},other:{'5B-其他利息':'5B-其他利息','5C-公債.公司債或金融債券利息':'5C-公債.公司債或金融債券利息','91-競技、競賽獎金及非政府舉辦之機會中獎獎金':'91-競技、競賽獎金及非政府舉辦之機會中獎獎金','92-其他所得':'92-其他所得','9A-執行業務所得':'9A-執行業務所得','9B-稿費所得':'9B-稿費所得'}},identities={'0':'本國人','1':'境內事業團體','2':'居住滿183天之華僑/外僑','3':'居住未滿183天之國人/華僑/外僑','4':'境外事業團體'},titles={salary:'薪資清冊',rent:'房屋租賃狀況',other:'其他所得'};
 let seq=0,upload=null,rentUpload=null,working=null,active=null;const blank=()=>({key:++seq,id:'',name:'',type:'',address:'',identity:'',confirmed:false,amounts:{}});const fresh=()=>({year:false,salary:{mode:'',auto:false,flags:{扣繳:false,伙食費:false,加班費:false,獎金:false},rows:[]},rent:{mode:'',auto:false,flags:{扣繳:false,二代健保:false},rows:[]},other:{mode:'',auto:false,flags:{扣繳:false,二代健保:false},rows:[]}});const state=fresh();
 let survey;
@@ -31,7 +31,7 @@ function fail(element, message) {
 
 function renderLeaseSummary() {
   const rows = survey.leaseSummary.map(lease =>
-    `<li>${esc(lease.name)} ${fmt(lease.monthlyRent)} 元 × ${lease.months} 個月</li>`
+    `<li>${esc(lease.text ?? (lease.name + " " + fmt(lease.monthlyRent) + " 元 × " + lease.months + " 個月"))}</li>`
   ).join('');
   return `<aside class="hint" aria-label="目前租賃摘要"><strong>目前租賃摘要</strong>${
     rows ? `<ul>${rows}</ul>` : '<p>目前無租賃摘要。</p>'
@@ -48,11 +48,8 @@ async function loadSurvey() {
     return;
   }
   message.textContent = '正在確認專屬連結…';
-  const apiOrigin = ['localhost', '127.0.0.1'].includes(location.hostname)
-    ? location.origin
-    : 'https://api.lintrax.org';
   try {
-    const response = await fetch(apiOrigin + '/income-survey-dev/open', {
+    const response = await fetch(apiEndpoint, {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({token}),
@@ -78,6 +75,7 @@ async function loadSurvey() {
   }
 }
 
-$('#retry').onclick = loadSurvey;
-loadSurvey();
-</script></body></html>
+
+const apiOrigin = ['localhost', '127.0.0.1'].includes(location.hostname)
+  ? location.origin
+  : 'htt
