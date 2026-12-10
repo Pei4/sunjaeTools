@@ -78,4 +78,139 @@ async function loadSurvey() {
 
 const apiOrigin = ['localhost', '127.0.0.1'].includes(location.hostname)
   ? location.origin
-  : 'htt
+  : 'https://api.lintrax.org';
+const apiEndpoint = apiOrigin + '/income-survey-dev/open';
+const maxFileBytes = 5000000;
+let pendingSubmission = false;
+
+function collectSubmission() {
+  const modes = Object.fromEntries(Object.keys(titles).map(section => [section, state[section].mode]));
+  if (Object.values(modes).some(mode => !mode)) throw new Error('請選擇各類所得的填答方式。');
+  const attachments = [
+    ['salaryFile', modes.salary === 'upload' ? upload : null, modes.salary === 'upload', '薪資清冊'],
+    ['leaseFile', modes.rent === 'input' ? rentUpload : null, modes.rent === 'input', '新租約']
+  ];
+  for (const [, file, required, label] of attachments) {
+    if (required && !file) throw new Error(`請選擇${label}附件。`);
+    if (file && (!file.size || file.size > maxFileBytes || !/\.(xlsx?|csv|pdf)$/i.test(file.name))) {
+      throw new Error(`${label}請使用 Excel、CSV 或 PDF，每檔上限 5 MB。`);
+    }
+  }
+
+  const people = [];
+  const keys = new Set();
+  for (const section of Object.keys(titles)) {
+    if (modes[section] !== 'input') continue;
+    const entries = state[section].rows;
+    if (!entries.some(person => person.confirmed) || entries.some(person => !person.confirmed && person.id.trim())) {
+      throw new Error(`請完成${titles[section]}的所得人資料。`);
+    }
+    for (const person of entries.filter(entry => entry.confirmed)) {
+      const category = person.type.split(/[. -]/, 1)[0];
+      const personKey = person.id + ':' + category;
+      if (keys.has(personKey)) throw new Error('同一份填答中，所得人與所得類別不得重複。');
+      keys.add(personKey);
+      const periods = {};
+      for (const month of months()) {
+        const amounts = {};
+        for (const item of items(section)) {
+          const text = String(person.amounts[item]?.[month] ?? '').trim();
+          if (!text) continue;
+          if (!validMoney(text)) throw new Error('金額須為非負整數。');
+          amounts[item] = num(text);
+        }
+        if (Object.keys(amounts).length) periods[month] = amounts;
+      }
+      if (!Object.keys(periods).length) throw new Error('每位手填所得人至少需填一個月的金額。');
+      people.push({
+        section, category, id: person.id, name: person.name,
+        address: person.address, identity: person.identity, periods
+      });
+    }
+  }
+  return {modes, people, attachments, yearEnd: state.year};
+}
+
+function confirmSubmission() {
+  let submission;
+  try {
+    submission = collectSubmission();
+  } catch (error) {
+    fail($('#submit'), error.message);
+    return;
+  }
+  const {modes, people, attachments, yearEnd} = submission;
+  const form = new FormData();
+  form.append('payload', JSON.stringify({
+    token: new URLSearchParams(location.hash.slice(1)).get('token'),
+    requestId: crypto.randomUUID(), modes, people, yearEnd
+  }));
+  for (const [key, file] of attachments) if (file) form.append(key, file);
+  const entries = Object.keys(titles).map(section => {
+    const rows = people.filter(person => person.section === section);
+    const lines = rows.map(person => {
+      const total = Object.values(person.periods).reduce((sum, fields) => sum + (fields.所得 ?? 0), 0);
+      return `<li>${esc(person.name)}（${esc(person.id)}）．${esc(types[section][state[section].rows.find(row =>
+        row.id === person.id && row.type.split(/[. -]/, 1)[0] === person.category)?.type] ?? person.category)}．所得合計 ${fmt(total)} 元</li>`;
+    }).join('');
+    return `<li>${titles[section]}：${modeLabel(section, modes[section])}${lines ? `<ul>${lines}</ul>` : ''}</li>`;
+  }).join('');
+  const filenames = attachments.filter(([, file]) => file).map(([, file,, label]) =>
+    `<li>${label}：${esc(file.name)}</li>`).join('');
+  openDialog(`<h2>確認填答內容</h2><p>${esc(survey.companyName)}｜${survey.year} 年度</p>
+    <p>年底所得隔年申報：${yearEnd ? '是' : '否'}</p><ul>${entries}${filenames}</ul>
+    <p id="submit-status" role="status"></p>
+    <div class="actions dialogfooter">
+      <button id="edit-submission" type="button">返回修改</button>
+      <button id="send-submission" class="primary" type="button">確認送出</button>
+    </div>`);
+  $('#edit-submission').onclick = close;
+  $('#send-submission').onclick = () => sendSubmission(form);
+}
+
+async function sendSubmission(form) {
+  const send = $('#send-submission');
+  const edit = $('#edit-submission');
+  const status = $('#submit-status');
+  pendingSubmission = true;
+  send.disabled = true;
+  edit.hidden = true;
+  status.textContent = '正在送件，請保留這個頁面…';
+  try {
+    const response = await fetch(apiEndpoint + '?action=submit', {
+      method: 'POST', body: form, cache: 'no-store', referrerPolicy: 'no-referrer',
+      signal: AbortSignal.timeout(75000)
+    });
+    const result = await response.json();
+    if (response.ok && result.receiptNumber) {
+      pendingSubmission = false;
+      $('#receipt-number').textContent = result.receiptNumber;
+      close();
+      $('#formpage').hidden = true;
+      $('#receipt-page').hidden = false;
+      window.scrollTo(0, 0);
+      return;
+    }
+    if (response.status === 400 || response.status === 413 || response.status === 404) {
+      pendingSubmission = false;
+      edit.hidden = false;
+      status.textContent = result.message || (response.status === 404
+        ? '此專屬連結無法使用，請聯絡事務所。' : '送件資料不符合上傳限制。');
+      send.disabled = false;
+      return;
+    }
+    throw new Error('Submission outcome not yet confirmed');
+  } catch {
+    status.textContent = '尚未確認收件結果。請在這個頁面按「重試同一次送件」。';
+    send.textContent = '重試同一次送件';
+    send.disabled = false;
+  }
+}
+
+$('#submit').onclick = confirmSubmission;
+$('#modal').addEventListener('cancel', event => {
+  if (pendingSubmission) event.preventDefault();
+});
+$('#retry').onclick = loadSurvey;
+loadSurvey();
+</script></body></html>
