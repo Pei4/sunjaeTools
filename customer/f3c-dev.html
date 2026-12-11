@@ -61,6 +61,10 @@ async function loadSurvey() {
       message.textContent = '此專屬連結無法使用，請聯絡事務所。';
       return;
     }
+    if (response.status === 409 && invitation.editToken) {
+      message.textContent = '已有新版收件，請重新整理 Airtable 並開啟最新補正連結。';
+      return;
+    }
     if (!response.ok) throw new Error('Survey API unavailable');
     survey = await response.json();
     if (typeof survey.companyName !== 'string' || survey.year !== 115 || !Array.isArray(survey.leaseSummary)) {
@@ -261,7 +265,7 @@ async function sendSubmission(form) {
   retry.hidden = true;
   edit.hidden = true;
   title.textContent = '正在送件';
-  status.textContent = '請保留這個頁面，等候收件確認。';
+  status.textContent = '正在傳送資料，請稍候。';
   window.scrollTo(0, 0);
   title.focus({preventScroll: true});
   try {
@@ -272,7 +276,9 @@ async function sendSubmission(form) {
     const result = await response.json().catch(() => ({}));
     if (response.ok && result.receiptNumber) {
       title.textContent = '已收件，感謝您的填答';
-      status.textContent = '';
+      status.textContent = response.status === 202 && survey.employeeEdit
+        ? '資料已送達。Airtable 同步後，「更新所得資料」會指向本次收件。'
+        : '';
       $('#receipt-contact').hidden = false;
       return;
     }
